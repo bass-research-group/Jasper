@@ -9,12 +9,13 @@ Jasper's Python bindings wrap a CUDA C++ core via [tvm-ffi](https://pypi.org/pro
 pip install apache-tvm-ffi
 
 # Build the FFI shared library
-# CMAKE_CUDA_ARCHITECTURES defaults to 120; override for your target GPU
-cmake -B build -DJASPER_BUILD_FFI=ON -DJASPER_BUILD_CMD=ON -DCMAKE_CUDA_ARCHITECTURES="90;120"
+cmake -B build -DJASPER_BUILD_FFI=ON -DJASPER_BUILD_CMD=ON
 cmake --build build -j
 cmake --install build
 pip install -e python/
 ```
+
+The Python bindings are compiled for `sm_80`, `sm_89`, `sm_90` and `sm_120`, and the command-line tools for `sm_89`, `sm_90` and `sm_120` (a few also include `sm_80`). Each target sets its own list in `CMakeLists.txt`, so `-DCMAKE_CUDA_ARCHITECTURES` has no effect on them. For any other GPU, edit the `CUDA_ARCHITECTURES` property of the targets you build.
 
 Run the test suite:
 
@@ -102,6 +103,20 @@ g.compact()                  # reclaims space, preserves stable ids
 Stable ids are the ids returned by `search()`; they're never reused and are unchanged by `consolidate`/`compact`.
 
 ## Directional search (LSH / PQ estimators)
+
+!!! note "Available on the `directional-beam-search` branch"
+    Directional beam search is not on `main`. Its `Graph.build` flags and search methods exist only on the [`directional-beam-search`](https://github.com/zikunw/jasper/tree/directional-beam-search) branch. Build that branch instead of `main` to use them:
+
+    ```bash
+    git fetch origin directional-beam-search
+    git checkout directional-beam-search
+    cmake -B build -DJASPER_BUILD_FFI=ON -DCMAKE_CUDA_ARCHITECTURES=120   # your GPU
+    cmake --build build -j
+    cmake --install build
+    pip install -e python/
+    ```
+
+    The [benchmarking guide](benchmarking.md#benchmarking-directional-beam-search-directional-beam-search-branch) shows how to benchmark it, including from the command line and at 1B scale.
 
 A **directional graph** stores extra per-edge estimator artifacts alongside the plain graph, enabling beam search scored by a cheaper proxy distance instead of the exact one.
 

@@ -263,7 +263,12 @@ g.free()
 ```
 ## Benchmarks
 
-Updated automatically by neu-ci after each nightly cluster run.
+To benchmark Jasper yourself, follow the **[benchmarking guide](https://saltsystemslab.github.io/Jasper/benchmarking/)** on the website. Using deep10M and deep1B as examples, it covers:
+
+- **On `main`:** building an index and sweeping beam widths with `run_query` (exact and RaBitQ search), timing inserts, deletes and appends with `bench_all`, and building and querying a 1B-vector index.
+- **On the [`directional-beam-search`](https://github.com/zikunw/jasper/tree/directional-beam-search) branch:** benchmarking directional beam search with the LSH, PQ and RaBitQ edge estimators, including the Slurm sweeps used in the paper.
+
+The results below are updated automatically by neu-ci after each nightly cluster run.
 
 ### QPS vs. recall
 

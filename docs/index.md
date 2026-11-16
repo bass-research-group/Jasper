@@ -6,6 +6,7 @@ Jasper is a GPU-native approximate nearest neighbor search (ANNS) index designed
 
 [:material-arrow-right: Quick Start](quickstart.md){ .md-button .md-button--primary }
 [:material-code-tags: Python API](api.md){ .md-button }
+[:material-speedometer: Benchmarking](benchmarking.md){ .md-button }
 
 ## Why Jasper?
 
@@ -19,6 +20,8 @@ Jasper is a GPU-native approximate nearest neighbor search (ANNS) index designed
 ![Query throughput vs. recall on agnews-mxbai](img/performance.png)
 
 _Query throughput vs. recall on agnews-mxbai dataset (1024 dimensions) using NVIDIA RTX 6000 blackwell server edition GPU. [^1]_
+
+To benchmark Jasper on your own hardware, see the [benchmarking guide](benchmarking.md).
 
 [^1]: Benchmarked with [VIBE](https://github.com/vector-index-bench/vibe), a benchmark suite for vector search.
 
