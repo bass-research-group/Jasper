@@ -26,6 +26,12 @@ namespace cg = cooperative_groups;
 
 namespace jasper {
 
+#if JASPER_COUNT_SEARCH
+// FIG1 COUNT: [0] RaBitQ estimates during the walk, [1] exact distances in the rerank,
+// [2] walk iterations that expand a frontier (one node each).
+static __device__ unsigned long long fig1_count[3];
+#endif
+
 // RaBitQ counterpart of populate_distances: fill estimated distances for
 // result_buffer[offset, count), one tile per candidate.
 template <uint32_t BITS, typename GRAPH_CFG, uint32_t TILE_SIZE>
@@ -55,6 +61,9 @@ __device__ void populate_distances_rabitq_bits(
           codes, graph.to_local(dest), rot_query, query_factor, my_tile);
       if (my_tile.thread_rank() == 0) {
         result_buffer[i] = set_distance(result_buffer[i], dist);
+#if JASPER_COUNT_SEARCH
+        atomicAdd(&fig1_count[0], 1ull);
+#endif
       }
     }
   }
@@ -186,6 +195,11 @@ __global__ void rabitq_beam_search_kernel(
     if (!found) {
       break;  // we converged
     };
+#if JASPER_COUNT_SEARCH
+    if (threadIdx.x == 0) {
+      atomicAdd(&fig1_count[2], 1ull);
+    }
+#endif
 
     if constexpr (BLOCK_SIZE > 33) {
       if (threadIdx.x == 33) {
@@ -249,6 +263,10 @@ __global__ void rabitq_beam_search_kernel(
     const uint32_t idx = get_index(result_buffer[i]);
     if (!graph.is_valid(idx) || graph.is_deleted(idx)) {
       result_buffer[i] = empty_entry();
+#if JASPER_COUNT_SEARCH
+    } else {
+      atomicAdd(&fig1_count[1], 1ull);
+#endif
     }
   }
   __syncthreads();
@@ -367,6 +385,11 @@ rabitq_beam_search(const beam_search_params<Cfg>& p,
                          static_cast<int>(smem));
   }
 
+#if JASPER_COUNT_SEARCH
+  unsigned long long fig1_zero[3] = {0, 0, 0};
+  cudaMemcpyToSymbol(fig1_count, fig1_zero, sizeof(fig1_zero));
+#endif
+
   // Launch
   kernel<<<blocks, threads, smem, stream>>>(
       p.graph.view(),
@@ -388,6 +411,13 @@ rabitq_beam_search(const beam_search_params<Cfg>& p,
   if (err != cudaSuccess) {
     std::cerr << "RaBitQ beam search kernel launch failed: " << cudaGetErrorString(err) << std::endl;
   }
+#if JASPER_COUNT_SEARCH
+  unsigned long long fig1_host[3] = {0, 0, 0};
+  cudaMemcpyFromSymbol(fig1_host, fig1_count, sizeof(fig1_host));
+  std::cout << "  FIG1_COUNT beam_width=" << p.beam_width << " limit=" << p.limit
+            << " n_queries=" << n_query_vectors << " estimates=" << fig1_host[0]
+            << " exact=" << fig1_host[1] << " iterations=" << fig1_host[2] << std::endl;
+#endif
 
   return result;
 }
