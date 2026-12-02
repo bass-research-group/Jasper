@@ -91,6 +91,38 @@ struct l2_distance {
   }
 };
 
+// L2 squared distance on uint8 rows: per byte |a - b| (__vabsdiffu4), squared
+// and summed exactly in int32 (__dp4a), one uint4 (16 elements) per load
+template <typename DISTANCE_T, uint32_t TILE_SIZE>
+struct l2_distance<uint8_t, DISTANCE_T, TILE_SIZE> {
+  template <uint32_t loads_per_round = 2, typename TileT>
+  __device__ static DISTANCE_T compute(const uint8_t* a, const uint8_t* b, const uint32_t dim, TileT& tile) {
+    const uint4* l_ptr = reinterpret_cast<const uint4*>(a);
+    const uint4* r_ptr = reinterpret_cast<const uint4*>(b);
+
+    // Alignment is guaranteed by vector_view's padded stride
+    assert((reinterpret_cast<uintptr_t>(l_ptr) % 16) == 0);
+    assert((reinterpret_cast<uintptr_t>(r_ptr) % 16) == 0);
+
+    const int total_loads = dim / 16;
+    uint32_t local_sum = 0;
+    for (int index = tile.thread_rank(); index < total_loads; index += TILE_SIZE) {
+      const uint4 l = l_ptr[index];
+      const uint4 r = r_ptr[index];
+      uint32_t d = __vabsdiffu4(l.x, r.x);
+      local_sum = __dp4a(d, d, local_sum);
+      d = __vabsdiffu4(l.y, r.y);
+      local_sum = __dp4a(d, d, local_sum);
+      d = __vabsdiffu4(l.z, r.z);
+      local_sum = __dp4a(d, d, local_sum);
+      d = __vabsdiffu4(l.w, r.w);
+      local_sum = __dp4a(d, d, local_sum);
+    }
+
+    return static_cast<DISTANCE_T>(cg::reduce(tile, local_sum, cg::plus<uint32_t>()));
+  }
+};
+
 // Inner product
 template <typename DATA_T, typename DISTANCE_T, uint32_t TILE_SIZE>
 struct inner_product_distance {

@@ -30,7 +30,9 @@
   X(f16_r32_l2,   uint32_t, 32,  __half,   float, jasper::distance_func::L2)             \
   X(f16_r64_l2,   uint32_t, 64,  __half,   float, jasper::distance_func::L2)             \
   X(f16_r32_ip,   uint32_t, 32,  __half,   float, jasper::distance_func::INNER_PRODUCT)  \
-  X(f16_r64_ip,   uint32_t, 64,  __half,   float, jasper::distance_func::INNER_PRODUCT)
+  X(f16_r64_ip,   uint32_t, 64,  __half,   float, jasper::distance_func::INNER_PRODUCT)  \
+  X(u8_r32_l2,    uint32_t, 32,  uint8_t,  float, jasper::distance_func::L2)             \
+  X(u8_r64_l2,    uint32_t, 64,  uint8_t,  float, jasper::distance_func::L2)
 
 #define DECLARE_CONFIGS_(id, IDX, R, DAT, DIST, FUNC)                          \
   using cfg_##id = jasper::graph_config<IDX, R, DAT, DIST, FUNC>;
@@ -38,14 +40,18 @@
 JASPER_FOR_EACH_CONFIG(DECLARE_CONFIGS_)
 #undef DECLARE_CONFIGS_
 
-// All configs use __half for storage. Source dtype (float / uint8) is
+// Index files store __half vectors. --storage f16 keeps them as __half;
+// --storage u8 casts them to uint8_t at load (exact for uint8 data such as
+// SIFT, half the vector memory). Source dtype (float / uint8) of the queries is
 // applied at load time; it doesn't affect the chosen config.
-template <jasper::distance_func Func>
+template <jasper::distance_func Func, typename DAT>
 bool config_matches(const std::string& datatype, uint64_t n_neighbors,
-                    const std::string& distance, uint64_t R) {
+                    const std::string& distance, uint64_t R,
+                    const std::string& storage) {
   std::string expected_dist = (Func == jasper::distance_func::L2) ? "l2" : "ip";
   bool dtype_ok = (datatype == "float" || datatype == "uint8");
-  return dtype_ok && n_neighbors == R && distance == expected_dist;
+  bool storage_ok = (storage == "u8") == std::is_same_v<DAT, uint8_t>;
+  return dtype_ok && storage_ok && n_neighbors == R && distance == expected_dist;
 }
 
 // ── Unpack thrust::pair results into separate arrays ───────────
@@ -221,7 +227,7 @@ void load_and_bench(const std::string& index_path,
 
   // Load graph
   std::cout << "Loading index..." << std::endl;
-  auto graph = jasper::load_graph_from_file<GraphCfg>(index_path, dim);
+  auto graph = jasper::load_graph_from_file<GraphCfg, __half>(index_path, dim);
   std::cout << "  " << graph.n_vectors << " vectors, dim=" << graph.dim << std::endl;
 
   // Optional RaBitQ codes for the quantized search path
@@ -361,6 +367,11 @@ int main(int argc, char** argv) {
     .help("Search over RaBitQ codes with this many bits per dim (1, 2, 4, 8), "
           "reranking the final beam exactly; 0 (default) = exact search");
 
+  program.add_argument("--storage")
+    .default_value(std::string{"f16"})
+    .choices("f16", "u8")
+    .help("Vector storage on the GPU: f16 (as in the index file) or u8 (cast at load; uint8 data only)");
+
   try {
     program.parse_args(argc, argv);
   } catch (const std::exception& err) {
@@ -379,6 +390,7 @@ int main(int argc, char** argv) {
   auto k            = program.get<uint32_t>("--k");
   auto beam_args    = program.get<std::vector<std::string>>("--beam_limits");
   auto rabitq_bits  = program.get<uint32_t>("--rabitq_bits");
+  auto storage      = program.get<std::string>("--storage");
 
   if (rabitq_bits != 0 && rabitq_bits != 1 && rabitq_bits != 2 &&
       rabitq_bits != 4 && rabitq_bits != 8) {
@@ -399,6 +411,7 @@ int main(int argc, char** argv) {
   std::cout << "  queries:      " << query_path << std::endl;
   std::cout << "  groundtruth:  " << (gt_path.empty() ? "(none)" : gt_path) << std::endl;
   std::cout << "  datatype:     " << datatype << std::endl;
+  std::cout << "  storage:      " << storage << std::endl;
   std::cout << "  distance:     " << distance << std::endl;
   std::cout << "  n_neighbors:  " << n_neighbors << std::endl;
   std::cout << "  dim:          " << dim << std::endl;
@@ -413,7 +426,7 @@ int main(int argc, char** argv) {
     bool dispatched = false;
 
     #define TRY_DISPATCH(id, IDX, R, DAT, DIST, FUNC)                         \
-      if (!dispatched && config_matches<FUNC>(datatype, n_neighbors, distance, R)) { \
+      if (!dispatched && config_matches<FUNC, DAT>(datatype, n_neighbors, distance, R, storage)) { \
         std::cout << "  Config: " #id << std::endl;                           \
         load_and_bench<cfg_##id, DAT>(                                        \
             index_path, query_path, gt_path, datatype,                        \

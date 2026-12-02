@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <type_traits>
 
 #include <cuda_bf16.h>
 #include <thrust/device_vector.h>
@@ -1177,7 +1178,9 @@ struct graph {
   }
 };
 
-template <typename graph_cfg>
+// FILE_T: element type of the vectors in the file; rows are cast to data_t on
+// load (e.g. an __half index of uint8 data loaded into a uint8_t config)
+template <typename graph_cfg, typename FILE_T = typename graph_cfg::data_t>
 __host__ graph<graph_cfg> load_graph_from_file(std::string input_fname,
                                                   uint32_t dim,
                                                   bool on_host = false) {
@@ -1221,7 +1224,7 @@ __host__ graph<graph_cfg> load_graph_from_file(std::string input_fname,
   //   +deleted+id:   ... + deleted(1B) + slot_to_id(index_t)          (byte-inline)
   //   bitpacked+id:  ... + slot_to_id(index_t), deletion as a packed  (current)
   //                  ceil(N/8)-byte bitmask block after all records
-  uint64_t bpn_base         = sizeof(data_t) * dim + sizeof(uint8_t) + sizeof(edge_list_t);
+  uint64_t bpn_base         = sizeof(FILE_T) * dim + sizeof(uint8_t) + sizeof(edge_list_t);
   uint64_t bpn_with_deleted = bpn_base + sizeof(uint8_t);
   uint64_t bpn_with_id      = bpn_with_deleted + sizeof(index_t);
   uint64_t bpn_bitpacked    = bpn_base + sizeof(index_t);  // id inline, no deleted byte
@@ -1253,9 +1256,17 @@ __host__ graph<graph_cfg> load_graph_from_file(std::string input_fname,
   memset(h_deleted, 0,           sizeof(uint8_t)     * big_n_vectors);
 
   uint64_t n_deleted_loaded = 0;
+  std::vector<FILE_T> file_row(std::is_same_v<FILE_T, data_t> ? 0 : dim);
   for (uint64_t i = 0; i < big_n_vectors; i++) {
-    inputFile.read(reinterpret_cast<char*>(&h_vectors[i * padded_dim]),
-                   sizeof(data_t) * dim);
+    if constexpr (std::is_same_v<FILE_T, data_t>) {
+      inputFile.read(reinterpret_cast<char*>(&h_vectors[i * padded_dim]),
+                     sizeof(data_t) * dim);
+    } else {
+      // Go through float as intermediate so e.g. __half -> uint8_t works
+      inputFile.read(reinterpret_cast<char*>(file_row.data()), sizeof(FILE_T) * dim);
+      for (uint32_t j = 0; j < dim; j++)
+        h_vectors[i * padded_dim + j] = static_cast<data_t>(static_cast<float>(file_row[j]));
+    }
     uint8_t n_neighbors;
     inputFile.read(reinterpret_cast<char*>(&n_neighbors), sizeof(uint8_t));
     h_edge_counts[i] = n_neighbors;
