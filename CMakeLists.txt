@@ -47,6 +47,7 @@ CPMAddPackage (
 # dependency; deletion stays mark_deleted + consolidate without slot reclaim).
 option(JASPER_STABLE_IDS    "Enable WarpSpeed-backed stable-id labels" ON)
 option(JASPER_ENABLE_COMPACT "Enable graph compaction (compact())"     ON)
+option(JASPER_EDGE_DIST "Store bf16 edge distances in the graph index" ON)
 
 # WarpSpeed GPU hash tables — only needed when the stable-id layer is enabled.
 if(JASPER_STABLE_IDS)
@@ -76,6 +77,7 @@ target_include_directories(jasper
 target_compile_definitions(jasper INTERFACE
   JASPER_STABLE_IDS=$<BOOL:${JASPER_STABLE_IDS}>
   JASPER_ENABLE_COMPACT=$<BOOL:${JASPER_ENABLE_COMPACT}>
+  JASPER_EDGE_DIST=$<BOOL:${JASPER_EDGE_DIST}>
 )
 if(JASPER_STABLE_IDS)
   target_include_directories(jasper INTERFACE

@@ -275,7 +275,7 @@ struct intermediate_graph {
       for (uint32_t i = 0; i < n_print; i++) {
         std::printf("  vec %u (%u neighbors):", b1_batch_offset + i, (uint32_t)h_ecounts[i]);
         for (uint32_t j = 0; j < h_ecounts[i]; j++)
-          std::printf(" (%u,%.3f)", h_edges[i].edges[j], h_edges[i].dist[j]);
+          std::printf(" (%u,%.3f)", h_edges[i].edges[j], h_edges[i].distof(j));
         std::printf("\n");
       }
     }
@@ -356,7 +356,7 @@ struct intermediate_graph {
         for (uint32_t i = 0; i < b2_n_print; i++) {
           std::printf("  vec %u (%u neighbors):", b2_offset + i, (uint32_t)h_ecounts[i]);
           for (uint32_t j = 0; j < h_ecounts[i]; j++)
-            std::printf(" (%u,%.3f)", h_edges[i].edges[j], h_edges[i].dist[j]);
+            std::printf(" (%u,%.3f)", h_edges[i].edges[j], h_edges[i].distof(j));
           std::printf("\n");
         }
       }

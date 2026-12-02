@@ -34,17 +34,31 @@
 #ifndef JASPER_ENABLE_COMPACT
 #define JASPER_ENABLE_COMPACT 0
 #endif
+#ifndef JASPER_EDGE_DIST
+#define JASPER_EDGE_DIST 1
+#endif
 
 namespace jasper {
   
 template <typename INDEX_T, uint32_t N_NEIGHBORS>
 struct edge_list {
   INDEX_T edges[N_NEIGHBORS];
+#if JASPER_EDGE_DIST
   __nv_bfloat16 dist[N_NEIGHBORS];
+#endif
 
   __host__ __device__ INDEX_T& operator[](uint32_t i) { return edges[i]; }
   __host__ __device__ const INDEX_T& operator[](uint32_t i) const { return edges[i]; }
   __host__ __device__ constexpr uint32_t size() const { return N_NEIGHBORS; }
+
+  /** @brief Stored bf16 distance of neighbor i as float, or 0 when JASPER_EDGE_DIST is off. */
+  __host__ __device__ float distof(uint32_t i) const {
+#if JASPER_EDGE_DIST
+    return __bfloat162float(dist[i]);
+#else
+    return 0.0f;
+#endif
+  }
 
   void print() const {
     std::cout << "Edges: ";
@@ -385,7 +399,11 @@ struct graph_segment {
   float get_neighbor_dist(uint32_t local_idx, uint8_t neighbor_idx) const {
     assert(local_idx < static_cast<uint32_t>(n_vectors));
     assert(neighbor_idx < edge_counts[local_idx]);
+#if JASPER_EDGE_DIST
     return __bfloat162float(edges[local_idx].dist[neighbor_idx]);
+#else
+    return 0.0f;
+#endif
   }
 
   // mutable reference
@@ -445,7 +463,9 @@ struct graph_segment {
   void set_neighbor_dist(uint32_t local_idx, uint8_t neighbor_idx, float dist_val) {
     assert(local_idx < static_cast<uint32_t>(n_vectors));
     assert(neighbor_idx < n_neighbors);
+#if JASPER_EDGE_DIST
     edges[local_idx].dist[neighbor_idx] = (__nv_bfloat16)dist_val;
+#endif
   }
 };
 
