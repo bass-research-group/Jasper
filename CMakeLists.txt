@@ -189,6 +189,19 @@ if(JASPER_BUILD_CMD)
     )
   endif()
 
+  option(JASPER_BUILD_QUERY_PROFILE "Build run_query_profile with RaBitQ split timers" OFF)
+  if(JASPER_BUILD_QUERY_PROFILE)
+    add_executable(run_query_profile cmd/run_query.cu)
+    target_link_libraries(run_query_profile PRIVATE jasper)
+    target_compile_definitions(run_query_profile PRIVATE JASPER_PROFILE=1)
+    get_target_property(query_archs run_query CUDA_ARCHITECTURES)
+    set_target_properties(run_query_profile PROPERTIES
+      CUDA_ARCHITECTURES "${query_archs}"
+      CUDA_SEPARABLE_COMPILATION ON
+      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    )
+  endif()
+
   add_executable(test_deletion cmd/test_deletion.cu)
   target_link_libraries(test_deletion PRIVATE jasper)
   set_target_properties(test_deletion PROPERTIES

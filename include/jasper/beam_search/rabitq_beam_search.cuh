@@ -26,6 +26,35 @@ namespace cg = cooperative_groups;
 
 namespace jasper {
 
+#if JASPER_PROFILE
+#define JASPER_PROF_PREP 0
+#define JASPER_PROF_ESTIMATE 1
+#define JASPER_PROF_EXACT 2
+#define JASPER_PROF_QUEUE 3
+#define JASPER_PROF_TOTAL 4
+#define JASPER_PROF_COUNT 5
+
+/** @brief Per-phase clock64 cycles of rabitq_beam_search_kernel, summed over blocks (thread 0 of each block). */
+static __device__ unsigned long long jasper_prof[JASPER_PROF_COUNT];
+
+/** @brief Wall time of the last profiled rabitq_beam_search_kernel launch, in ms. */
+inline float jasper_kernel_ms = 0;
+
+/**
+ * @brief Charge the cycles since mark to one slot and restart mark; called right after a block-wide barrier.
+ * @param slots per-phase cycle counters
+ * @param slot JASPER_PROF_* index
+ * @param mark last lap's clock64
+ */
+static __device__ __forceinline__ void blocklap(unsigned long long* slots, int slot, unsigned long long& mark) {
+  if (threadIdx.x == 0) {
+    unsigned long long now = clock64();
+    atomicAdd(&slots[slot], now - mark);
+    mark = now;
+  }
+}
+#endif
+
 #if JASPER_COUNT_SEARCH
 // FIG1 COUNT: [0] RaBitQ estimates during the walk, [1] exact distances in the rerank,
 // [2] walk iterations that expand a frontier (one node each).
@@ -128,6 +157,10 @@ __global__ void rabitq_beam_search_kernel(
   using DISTANCE_T = typename GRAPH_CFG::distance_t;
 
   // get the query vector for this block
+#if JASPER_PROFILE
+  const unsigned long long start = clock64();
+  unsigned long long mark = start;
+#endif
   const auto query_id = blockIdx.x;
   uint32_t visited_counter = 0;
 
@@ -177,12 +210,18 @@ __global__ void rabitq_beam_search_kernel(
     result_buffer_count[0] = 1;
   }
   __syncthreads();
+#if JASPER_PROFILE
+  blocklap(jasper_prof, JASPER_PROF_PREP, mark);
+#endif
 
   populate_distances_rabitq<GRAPH_CFG, TILE_SIZE>(
       smem_rot_query, query_factor, codes, graph,
       result_buffer, result_buffer_count, 0);
 
   // loop
+#if JASPER_PROFILE
+  blocklap(jasper_prof, JASPER_PROF_ESTIMATE, mark);
+#endif
   uint32_t offset;
   uint32_t loop_count = 0;
   while (loop_count <= limit) {
@@ -233,11 +272,17 @@ __global__ void rabitq_beam_search_kernel(
     add_frontier_out<GRAPH_CFG>(graph, result_buffer, result_buffer_count,
                      get_index(result_buffer[frontierIdx]), k, beam_width);
     __syncthreads();
+#if JASPER_PROFILE
+    blocklap(jasper_prof, JASPER_PROF_QUEUE, mark);
+#endif
 
     // populate estimated distances
     populate_distances_rabitq<GRAPH_CFG, TILE_SIZE>(
         smem_rot_query, query_factor, codes, graph,
         result_buffer, result_buffer_count, offset);
+#if JASPER_PROFILE
+    blocklap(jasper_prof, JASPER_PROF_ESTIMATE, mark);
+#endif
 
     // sort the result buffer
     merge_sort<INDEX_T, DISTANCE_T, BLOCK_SIZE, MAX_SEARCH_WIDTH, BlockMergeSortT>(
@@ -254,6 +299,9 @@ __global__ void rabitq_beam_search_kernel(
   // returned (empty slots, soft-deleted vertices) so they skip the exact
   // distance and sort last, then re-sort by exact distance.
   __syncthreads();
+#if JASPER_PROFILE
+  blocklap(jasper_prof, JASPER_PROF_QUEUE, mark);
+#endif
   const DATA_T *query_vec = query_vectors[query_id];
   for (uint i = threadIdx.x; i < graph.get_padded_dim(); i += blockDim.x) {
     smem_query_vec[i] = query_vec[i];
@@ -273,6 +321,9 @@ __global__ void rabitq_beam_search_kernel(
 
   populate_distances<GRAPH_CFG, TILE_SIZE, DISTANCE_FUNC>(
       smem_query_vec, graph, result_buffer, result_buffer_count, 0);
+#if JASPER_PROFILE
+  blocklap(jasper_prof, JASPER_PROF_EXACT, mark);
+#endif
   merge_sort<INDEX_T, DISTANCE_T, BLOCK_SIZE, MAX_SEARCH_WIDTH, BlockMergeSortT>(
       result_buffer, result_buffer_count, temp_storage.sort_storage);
 
@@ -297,6 +348,10 @@ __global__ void rabitq_beam_search_kernel(
   if (threadIdx.x == 0 && get_visited) {
     visited_counts[query_id] = visited_counter;
   }
+#if JASPER_PROFILE
+  blocklap(jasper_prof, JASPER_PROF_QUEUE, mark);
+  if (threadIdx.x == 0) atomicAdd(&jasper_prof[JASPER_PROF_TOTAL], mark - start);
+#endif
 }
 
 // Shared memory for rabitq_beam_search_kernel, in bytes. The query region is
@@ -390,6 +445,13 @@ rabitq_beam_search(const beam_search_params<Cfg>& p,
   cudaMemcpyToSymbol(fig1_count, fig1_zero, sizeof(fig1_zero));
 #endif
 
+#if JASPER_PROFILE
+  cudaEvent_t e0, e1;
+  cudaEventCreate(&e0);
+  cudaEventCreate(&e1);
+  cudaEventRecord(e0, stream);
+#endif
+
   // Launch
   kernel<<<blocks, threads, smem, stream>>>(
       p.graph.view(),
@@ -407,10 +469,18 @@ rabitq_beam_search(const beam_search_params<Cfg>& p,
       p.get_visited,
       p.max_result_size);
 
+#if JASPER_PROFILE
+  cudaEventRecord(e1, stream);
+#endif
   cudaError_t err = cudaStreamSynchronize(stream);
   if (err != cudaSuccess) {
     std::cerr << "RaBitQ beam search kernel launch failed: " << cudaGetErrorString(err) << std::endl;
   }
+#if JASPER_PROFILE
+  cudaEventElapsedTime(&jasper_kernel_ms, e0, e1);
+  cudaEventDestroy(e0);
+  cudaEventDestroy(e1);
+#endif
 #if JASPER_COUNT_SEARCH
   unsigned long long fig1_host[3] = {0, 0, 0};
   cudaMemcpyFromSymbol(fig1_host, fig1_count, sizeof(fig1_host));

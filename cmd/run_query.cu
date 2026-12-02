@@ -132,6 +132,41 @@ float get_recall(const GroundTruth& gt,
   return recall;
 }
 
+#if JASPER_PROFILE
+/** @brief Zero the device phase counters before a timed round. */
+static void resetprof() {
+  unsigned long long zero[JASPER_PROF_COUNT] = {};
+  CUDA_CHECK(cudaMemcpyToSymbol(jasper::jasper_prof, zero, sizeof(zero)));
+}
+
+/**
+ * @brief Print the round's per-query breakdown: kernel phases scaled to the beam kernel's wall time, the rest of the
+ * round (query rotation, factors, launches) charged to Prep.
+ * @param latency_ms timed round wall time
+ * @param nq number of queries
+ */
+static void printprof(double latency_ms, size_t nq) {
+  unsigned long long cyc[JASPER_PROF_COUNT];
+  CUDA_CHECK(cudaMemcpyFromSymbol(cyc, jasper::jasper_prof, sizeof(cyc)));
+  // [1] kernel phase fractions
+  double sum = static_cast<double>(cyc[JASPER_PROF_PREP] + cyc[JASPER_PROF_ESTIMATE] + cyc[JASPER_PROF_EXACT] +
+                                   cyc[JASPER_PROF_QUEUE]);
+  double kernel = jasper::jasper_kernel_ms;
+  auto us = [&](int slot) { return sum > 0 ? kernel * cyc[slot] / sum * 1e3 / nq : 0.0; };
+  // [2] per-query microseconds
+  double prep = (latency_ms - kernel) * 1e3 / nq + us(JASPER_PROF_PREP);
+  std::cout << std::fixed << std::setprecision(3)
+            << "  Breakdown(us/query): Exact=" << us(JASPER_PROF_EXACT)
+            << " Estimate=" << us(JASPER_PROF_ESTIMATE)
+            << " Prep=" << prep
+            << " Other=" << us(JASPER_PROF_QUEUE)
+            << " Latency=" << latency_ms * 1e3 / nq
+            << " KernelMs=" << kernel
+            << " LapRatio=" << (cyc[JASPER_PROF_TOTAL] ? sum / cyc[JASPER_PROF_TOTAL] : 0.0) << std::endl;
+}
+
+#endif
+
 // ── Single search round ────────────────────────────────────────
 // With `rq` set, runs RaBitQ search (estimated walk + exact rerank); the timed
 // region then includes rotating the queries into the codes' space.
@@ -163,6 +198,9 @@ void run_search_round(jasper::graph<GraphCfg>& graph,
   cudaDeviceSynchronize();
   CUDA_CHECK(cudaGetLastError());
 
+#if JASPER_PROFILE
+  if (rq && print_throughput) resetprof();
+#endif
   cudaEventRecord(e0);
   auto result = rq ? jasper::rabitq_search(graph, *rq, query_view, params)
                    : jasper::search(graph, query_view, params);
@@ -184,6 +222,9 @@ void run_search_round(jasper::graph<GraphCfg>& graph,
               << " duration=" << std::fixed << std::setprecision(2) << duration_ms << "ms"
               << " throughput=" << std::setprecision(0) << throughput << " QPS"
               << std::endl;
+#if JASPER_PROFILE
+    if (rq) printprof(duration_ms, n_queries);
+#endif
   }
 
   // Unpack results
