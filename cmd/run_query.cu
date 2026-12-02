@@ -25,6 +25,8 @@
 
 // ── Config table ───────────────────────────────────────────────
 #define JASPER_FOR_EACH_CONFIG(X)                                              \
+  X(f16_r16_l2,   uint32_t, 16,  __half,   float, jasper::distance_func::L2)             \
+  X(f16_r16_ip,   uint32_t, 16,  __half,   float, jasper::distance_func::INNER_PRODUCT)  \
   X(f16_r32_l2,   uint32_t, 32,  __half,   float, jasper::distance_func::L2)             \
   X(f16_r64_l2,   uint32_t, 64,  __half,   float, jasper::distance_func::L2)             \
   X(f16_r32_ip,   uint32_t, 32,  __half,   float, jasper::distance_func::INNER_PRODUCT)  \
